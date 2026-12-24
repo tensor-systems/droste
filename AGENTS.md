@@ -46,6 +46,8 @@ Failed attempts are retained in the trajectory when their repair also fails,
 including on mid-run iterations that later recover successfully.
 A failed-only trajectory with no retained `answer["content"]` must stay fatal;
 only a retained draft or at least one successful step is extraction evidence.
+A successful step does not prove its output shows what it retrieved, so host
+observations (`extract_context_provider`) accompany every draftless extraction.
 Trajectory execution state is explicit in `IterationRecord.execution_status`;
 never infer success or failure from `execution_result` text because successful
 stdout may begin with `ERROR:`. Build loop records from the typed `StepOutcome`

@@ -1,9 +1,30 @@
 # Upgrading Droste
 
-This guide covers upgrades to 0.25 from the two preceding minor releases. For
+This guide covers upgrades to 0.27 from recent minor releases. For
 older installations, upgrade one minor version at a time using the corresponding
 GitHub release notes before applying this guide. Runner and strict Trace ABI
 consumers must upgrade their decoders and packaged fixtures with the engine.
+
+## 0.27.0 from 0.26.x
+
+### Refinement prompts state the iteration budget
+
+From the second iteration on, the `history` slot of the refinement template ends
+with the current iteration, the maximum, and how many remain, and marks the
+final one. Prompt packs can rely on that line to say what the final iteration
+is for. A custom `refinement_prompt_template` is unchanged.
+
+### Terminal extraction sees more of the run
+
+`extract_context_provider` is now called whenever a run ends without a draft in
+`answer["content"]`. Previously one successful step suppressed it, even if that
+step printed nothing useful. Runs that retained a draft still skip it.
+
+Extraction also reads up to 10,000 characters of each step's output, up from
+1,500. The 60,000-character ceiling on the whole trajectory is unchanged, so
+recovery calls can use more input tokens than before.
+
+No protocol, Trace ABI, or API signature changed.
 
 ## 0.25.0 from 0.24.x
 

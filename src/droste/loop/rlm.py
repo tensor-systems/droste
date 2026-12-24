@@ -105,7 +105,9 @@ Continue refining. When done, set `answer[\"ready\"] = True`."""
 # Compact per-iteration truncation budgets for the extract-fallback trajectory
 # summary.
 _EXTRACT_CODE_CHARS = 1000
-_EXTRACT_OUTPUT_CHARS = 1500
+# One step's printed output is often the entire basis for the answer, so it is
+# bounded loosely and _EXTRACT_SUMMARY_CHARS stays the ceiling on the whole call.
+_EXTRACT_OUTPUT_CHARS = 10000
 _EXTRACT_SUMMARY_CHARS = 60000
 # Host observations ride an uncached extract call, so this is deliberately far
 # tighter than the trajectory budget above: enough rows to answer from, not the
@@ -525,12 +527,25 @@ def _budget_prompt(cfg: "RLMConfig", subcalls: SubcallClient) -> str:
     )
 
 
-def _refinement_history(answer_content: Any, last_output: str) -> str:
+def _iteration_budget_fact(iteration: int, max_iterations: int) -> str:
+    """State where the loop is. What to do about it belongs to the prompt pack."""
+    remaining = max_iterations - iteration
+    fact = (
+        f"Iteration budget: iteration={iteration}; max_iterations={max_iterations}; "
+        f"remaining_after_this={remaining}"
+    )
+    if remaining == 0:
+        fact += " (final iteration: no later code will run)"
+    return fact
+
+
+def _refinement_history(answer_content: Any, last_output: str, iteration_budget: str) -> str:
     return (
         "Current accumulated answer:\n"
         f"```\n{answer_content}\n```\n\n"
         "Last execution output:\n"
-        f"```\n{last_output if last_output else EMPTY_OUTPUT_NUDGE}\n```"
+        f"```\n{last_output if last_output else EMPTY_OUTPUT_NUDGE}\n```\n\n"
+        f"{iteration_budget}"
     )
 
 
@@ -1064,11 +1079,14 @@ def run_rlm(
                 rendered_refinement = None
                 elided_refinement: str
                 if refinement_prompt_template is None:
+                    iteration_budget = _iteration_budget_fact(iterations, cfg.budget.max_iterations)
                     rendered_refinement = render_prompt_template(
                         resolved_prompt_pack.pack.templates.refinement,
                         PromptSlots(
                             question=question,
-                            history=_refinement_history(answer.get("content", ""), last_output),
+                            history=_refinement_history(
+                                answer.get("content", ""), last_output, iteration_budget
+                            ),
                             output_contract=CODE_OUTPUT_CONTRACT,
                         ),
                     )
@@ -1076,7 +1094,9 @@ def run_rlm(
                         resolved_prompt_pack.pack.templates.refinement,
                         PromptSlots(
                             question=question,
-                            history=_refinement_history(windowed_draft, windowed_output),
+                            history=_refinement_history(
+                                windowed_draft, windowed_output, iteration_budget
+                            ),
                             output_contract=CODE_OUTPUT_CONTRACT,
                         ),
                     )
@@ -1451,13 +1471,12 @@ def run_rlm(
         was_extracted = False
         extract_error: RLMError | None = None
         recovered_error: RLMError | None = None
-        # Host observations are supplied ONLY when the host is what made this
-        # extraction possible. When the engine can already see the work — a
-        # retained draft, or a step that ran to completion — the prompt stays
-        # byte-identical to what it was before this hook existed, so runs that
-        # already extract successfully keep their answers, their spend, and
-        # their benchmark scores. The behavior change is confined to runs that
-        # produce nothing today.
+        # Host observations are supplied whenever no draft was retained. A
+        # successful step proves only that code ran: it may have fetched
+        # everything the answer needs and printed a row count, leaving the
+        # trajectory with nothing to answer from while the host holds the rows.
+        # A retained draft is already the model's own synthesis of that data,
+        # so those runs keep their extract prompt and spend.
         engine_sees_work = _has_extractable_work(answer, has_successful_step)
         host_sees_work = not engine_sees_work and _host_reports_extractable_work(cfg, context)
         if (
@@ -1469,6 +1488,7 @@ def run_rlm(
             context.emit_progress("Loop ended unconfirmed: extracting best final answer...")
             context.emit_event(extract_event(iterations, "start"))
             draft = str(answer.get("content") or "")
+            host_context = "" if draft.strip() else _host_extract_context(cfg, context)
             extracted, extract_error = _extract_final_answer(
                 question,
                 draft,
@@ -1477,7 +1497,7 @@ def run_rlm(
                 cfg,
                 context,
                 resolved_prompt_pack.pack,
-                host_context=_host_extract_context(cfg, context) if host_sees_work else "",
+                host_context=host_context,
             )
             if extracted:
                 context.emit_event(extract_event(iterations, "completion"))

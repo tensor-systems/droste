@@ -206,6 +206,12 @@ def test_usage_malformed_present_cache_class_forces_partial(
     assert usage.exact is False
 
 
+class _StubServer(ThreadingHTTPServer):
+    # The stdlib backlog of 5 resets connections when a concurrency test opens
+    # more than that at once.
+    request_queue_size = 64
+
+
 class StubResponsesServer:
     """Minimal native /responses stub.
 
@@ -379,7 +385,7 @@ class StubResponsesServer:
             def log_message(self, *args) -> None:
                 pass
 
-        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self._server = _StubServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=self._server.serve_forever, daemon=True).start()
 
     @property
