@@ -258,7 +258,7 @@ def test_a_raising_probe_cannot_fail_the_run_it_is_recovering() -> None:
 # returned.
 
 
-def _captured_extract_prompt(**config_kwargs):
+def _captured_extract_prompt(code: str | None = None, **config_kwargs):
     """Run to a terminal handoff and return the extract call's user prompt."""
     seen: list[str] = []
 
@@ -267,7 +267,7 @@ def _captured_extract_prompt(**config_kwargs):
             seen.append(str(messages[-1].get("content", "")))
             return super().responses_create(messages, *args, **kwargs)
 
-    responses = [MockResponse(text=_raising_code(), usage=_usage()) for _ in range(12)]
+    responses = [MockResponse(text=code or _raising_code(), usage=_usage()) for _ in range(12)]
     run_rlm(
         question="test",
         environment=MockEnvironment(),
@@ -316,10 +316,31 @@ def test_a_raising_context_provider_still_lets_extraction_run() -> None:
     assert "Data retrieved during the run" not in prompt
 
 
-def test_a_run_the_engine_could_already_extract_is_left_untouched() -> None:
-    """The narrow gate. A run whose draft or successful step the engine can see
-    gets the prompt it got before this hook existed — same answer, same spend,
-    same benchmark score. Only runs that produce nothing today change."""
+def test_observations_reach_extraction_when_a_successful_step_left_no_draft() -> None:
+    """A step that ran is not a step that showed its data. Code that fetched
+    rows and printed only a count left extraction with "732" while the host
+    held the messages, so it answered InsufficientEvidence."""
+    prompt = _captured_extract_prompt(
+        code="```python\nprint(732)\n```",
+        extractable_work_probe=lambda: True,
+        extract_context_provider=lambda: "[evidence-1] Sarah | dinner friday",
+    )
+
+    assert "Status: success" in prompt
+    assert "Sarah | dinner friday" in prompt
+
+
+def test_extraction_reads_past_the_head_of_a_long_step_output() -> None:
+    prompt = _captured_extract_prompt(
+        code="```python\nprint('x' * 6000 + 'LATE-FINDING')\n```",
+    )
+
+    assert "LATE-FINDING" in prompt
+
+
+def test_a_retained_draft_is_extracted_without_host_observations() -> None:
+    """A draft is already the model's synthesis of what it retrieved, so these
+    runs keep their extract prompt and spend."""
     provider_calls: list[int] = []
 
     responses = [

@@ -104,6 +104,31 @@ def test_iteration_limit_extracts_without_starting_an_unauthorized_iteration():
     assert len(result.trajectory) == 1
 
 
+def test_refinement_states_the_remaining_iterations_and_marks_the_final_one():
+    prompts: list[str] = []
+
+    class CapturingClient(MockLLMClient):
+        def responses_create(self, messages, *args, **kwargs):
+            prompts.append(str(messages[-1]["content"]))
+            return super().responses_create(messages, *args, **kwargs)
+
+    usage = TokenUsage(prompt_tokens=1, completion_tokens=1, total_tokens=2, exact=True)
+    run_rlm(
+        question="test",
+        environment=MockEnvironment(),
+        root_llm=CapturingClient(
+            responses=[MockResponse(text="```python\nprint(1)\n```", usage=usage)] * 4
+        ),
+        subcalls=MockSubcallClient(),
+        config=RLMConfig(budget=Budget(max_iterations=3)),
+    )
+
+    assert "Iteration budget:" not in prompts[0]
+    assert "iteration=2; max_iterations=3; remaining_after_this=1" in prompts[1]
+    assert "final iteration" not in prompts[1]
+    assert "iteration=3; max_iterations=3; remaining_after_this=0 (final iteration" in prompts[2]
+
+
 def test_run_rlm_preserves_confirmed_json_answer_metadata():
     mock_llm = MockLLMClient(
         responses=[
